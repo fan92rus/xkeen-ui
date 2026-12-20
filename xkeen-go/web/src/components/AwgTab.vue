@@ -906,6 +906,10 @@ function downloadConfig() {
   border: 1px solid var(--menu-border);
   border-radius: var(--radius);
   overflow: hidden;
+  /* Cards are flex items of the scrollable column: without this they get
+     shrunk by flex (overflow:hidden zeroes the automatic min-size) and the
+     client list is clipped instead of the container scrolling. */
+  flex-shrink: 0;
 }
 
 .awg-card-server {
