@@ -71,47 +71,48 @@ jobs:
           if-no-files-found: error
 
   build-tools:
-    name: Build amneziawg-tools (${{ matrix.arch }})
+    name: Build amneziawg-tools (arm64 + mipsle)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, mipsle]
     env:
       TOOLS_REF: ${{ inputs.tools_ref }}
     steps:
-      - name: Install cross toolchains
+      - name: Build both arches in debian bookworm container
         run: |
-          sudo apt-get update -qq
-          # libc6-dev-*-cross is only a Recommends of the compilers; static
-          # linking needs it explicitly.
-          sudo apt-get install -y -qq gcc-aarch64-linux-gnu gcc-mipsel-linux-gnu \
-            libc6-dev-arm64-cross libc6-dev-mipsel-cross make
-      - name: Checkout upstream source
-        run: |
-          git clone --depth 1 --branch "$TOOLS_REF" \
-            https://github.com/amnezia-vpn/amneziawg-tools.git src
-      - name: Build (static cross)
-        run: |
-          cd src
-          case "${{ matrix.arch }}" in
-            arm64)  CC=aarch64-linux-gnu-gcc ;;
-            mipsle) CC=mipsel-linux-gnu-gcc ;;
-          esac
-          # RUNSTATEDIR must match amneziawg-go's socket dir (/var/run/amneziawg);
-          # awg-quick is NOT built — the router ships a custom /opt/bin/awg-quick.
-          make CC="$CC" PLATFORM=linux PREFIX=/opt SYSCONFDIR=/opt/etc \
-            RUNSTATEDIR=/var/run LDFLAGS="-static -s" \
-            WITH_SYSTEMDUNITS=no WITH_BASHCOMPLETION=no WITH_WGQUICK=no
-          # Upstream binary is named wg (all: wg); the Entware ipk installs it
-          # as /opt/bin/awg, and install-awg.sh installs it under that name.
-          test -s wg
-          mv wg "../amneziawg-tools_linux-${{ matrix.arch }}"
+          # Bookworm (not the runner's Ubuntu): gcc-mipsel-linux-gnu and
+          # libc6-dev-mipsel-cross have no installation candidate on the
+          # current ubuntu-latest image, and bookworm is the exact
+          # environment the verified local builds used.
+          docker run --rm -e TOOLS_REF -v "$PWD":/w debian:bookworm bash -euc '
+            apt-get update -qq >/dev/null
+            apt-get install -y -qq gcc-aarch64-linux-gnu gcc-mipsel-linux-gnu \
+              libc6-dev-arm64-cross libc6-dev-mipsel-cross make git >/dev/null
+            cd /w
+            git clone --depth 1 --branch "$TOOLS_REF" \
+              https://github.com/amnezia-vpn/amneziawg-tools.git src
+            cd src
+            # RUNSTATEDIR must match amneziawg-go socket dir (/var/run/amneziawg);
+            # awg-quick is NOT built — the router ships a custom /opt/bin/awg-quick.
+            # Upstream binary is named wg (all: wg); install-awg.sh installs it
+            # as /opt/bin/awg.
+            make CC=aarch64-linux-gnu-gcc PLATFORM=linux PREFIX=/opt \
+              SYSCONFDIR=/opt/etc RUNSTATEDIR=/var/run LDFLAGS="-static -s" \
+              WITH_SYSTEMDUNITS=no WITH_BASHCOMPLETION=no WITH_WGQUICK=no
+            test -s wg
+            mv wg ../amneziawg-tools_linux-arm64
+            make clean
+            make CC=mipsel-linux-gnu-gcc PLATFORM=linux PREFIX=/opt \
+              SYSCONFDIR=/opt/etc RUNSTATEDIR=/var/run LDFLAGS="-static -s" \
+              WITH_SYSTEMDUNITS=no WITH_BASHCOMPLETION=no WITH_WGQUICK=no
+            test -s wg
+            mv wg ../amneziawg-tools_linux-mipsle
+          '
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: awg-tools-${{ matrix.arch }}
-          path: amneziawg-tools_linux-${{ matrix.arch }}
+          name: awg-tools
+          path: |
+            amneziawg-tools_linux-arm64
+            amneziawg-tools_linux-mipsle
           if-no-files-found: error
 
   publish:
