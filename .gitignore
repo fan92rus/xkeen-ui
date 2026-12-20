@@ -90,3 +90,4 @@ xkeen-go/web/node_modules/.vite/
 xkeen-go/web/coverage/
 .pi-subagents/
 xkeen-go/sh.exe.stackdump
+.auto/
