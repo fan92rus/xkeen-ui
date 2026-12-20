@@ -88,8 +88,8 @@ jobs:
               libc6-dev-arm64-cross libc6-dev-mipsel-cross make git >/dev/null
             cd /w
             git clone --depth 1 --branch "$TOOLS_REF" \
-              https://github.com/amnezia-vpn/amneziawg-tools.git src
-            cd src
+              https://github.com/amnezia-vpn/amneziawg-tools.git tools
+            cd tools/src
             # RUNSTATEDIR must match amneziawg-go socket dir (/var/run/amneziawg);
             # awg-quick is NOT built — the router ships a custom /opt/bin/awg-quick.
             # Upstream binary is named wg (all: wg); install-awg.sh installs it
@@ -98,13 +98,13 @@ jobs:
               SYSCONFDIR=/opt/etc RUNSTATEDIR=/var/run LDFLAGS="-static -s" \
               WITH_SYSTEMDUNITS=no WITH_BASHCOMPLETION=no WITH_WGQUICK=no
             test -s wg
-            mv wg ../amneziawg-tools_linux-arm64
+            mv wg /w/amneziawg-tools_linux-arm64
             make clean
             make CC=mipsel-linux-gnu-gcc PLATFORM=linux PREFIX=/opt \
               SYSCONFDIR=/opt/etc RUNSTATEDIR=/var/run LDFLAGS="-static -s" \
               WITH_SYSTEMDUNITS=no WITH_BASHCOMPLETION=no WITH_WGQUICK=no
             test -s wg
-            mv wg ../amneziawg-tools_linux-mipsle
+            mv wg /w/amneziawg-tools_linux-mipsle
           '
       - name: Upload artifact
         uses: actions/upload-artifact@v4
