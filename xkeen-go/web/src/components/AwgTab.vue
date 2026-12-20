@@ -293,6 +293,7 @@
               <label class="awg-modal-label">{{ i18n.t('awg.server_create_obfuscation') }}</label>
               <select v-model="createServer.obfuscation" class="awg-obfuscation-select">
                 <option value="full">full (Jc=8)</option>
+                <option value="awg3">awg3 (3.1, header protection)</option>
                 <option value="light">light (Jc=4)</option>
                 <option value="minimal">minimal (Jc=2)</option>
                 <option value="plain">plain (без обфускации)</option>
@@ -300,6 +301,7 @@
                 <option value="custom">custom (свои параметры)</option>
               </select>
             </div>
+            <p v-if="createServer.obfuscation === 'awg3'" class="awg-modal-hint awg-obfuscation-hint">{{ i18n.t('awg.server_create_awg3_hint') }}</p>
             <template v-if="createServer.obfuscation === 'custom'">
               <div class="awg-form-group-label">{{ i18n.t('awg.server_create_junk') }}</div>
               <div class="awg-form-grid">

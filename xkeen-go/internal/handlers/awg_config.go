@@ -525,6 +525,9 @@ func resolveObfuscationParams(preset string, custom map[string]string) (map[stri
 			}
 			out[k] = v
 		}
+		if err := validateAWG3Params(out); err != nil {
+			return nil, err
+		}
 		return out, nil
 	}
 	if preset == "random" {
@@ -535,6 +538,19 @@ func resolveObfuscationParams(preset string, custom map[string]string) (map[stri
 			out := map[string]string{}
 			for k, v := range p.Params {
 				out[k] = v
+			}
+			// Presets with a generated header protection key (awg3): the key is
+			// random per server, so create a fresh one here — otherwise the config
+			// would carry the 3.x params but no key and silently run in 2.0 mode.
+			if p.GenerateHPKey {
+				key, err := generateAWGHeaderProtectionKey()
+				if err != nil {
+					return nil, fmt.Errorf("failed to generate header protection key: %w", err)
+				}
+				out["HeaderProtectionKey"] = key
+			}
+			if err := validateAWG3Params(out); err != nil {
+				return nil, err
 			}
 			return out, nil
 		}

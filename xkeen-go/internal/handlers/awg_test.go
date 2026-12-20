@@ -307,6 +307,11 @@ func TestObfuscationPresets_HaveAllParams(t *testing.T) {
 		// Non-plain presets must have the 12 params we use (I2/I3 omitted = default)
 		presetParamKeys := []string{"Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4", "I1"}
 		for _, key := range presetParamKeys {
+			// 3.x presets omit I1 on purpose: local awg builds reject I keys
+			// (issue #3), so awg3 must not carry it.
+			if key == "I1" && preset.GenerateHPKey {
+				continue
+			}
 			if _, ok := preset.Params[key]; !ok {
 				t.Errorf("preset %q missing param %q", preset.ID, key)
 			}

@@ -132,6 +132,7 @@
     "server_create_subnet": "Tunnel subnet",
     "server_create_port": "Port (UDP)",
     "server_create_obfuscation": "Obfuscation profile",
+    "server_create_awg3_hint": "AWG 3.1: the server will generate a header protection key and enable padding and random trailers. Clients must support AWG 3.x — legacy (2.0) clients will not connect.",
     "server_create_desc": "Server config will be written and the NDMS interface (OpkgTunN) created automatically. If ndmc is unavailable, commands will be shown for manual entry.",
     "server_create_creating": "Creating…",
     "server_create_done": "Server {name} created",

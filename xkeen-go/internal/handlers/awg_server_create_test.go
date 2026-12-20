@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,6 +144,62 @@ func TestCreateServer_CustomParams(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(awgDir, "opkgtun2.conf"))
 	if !strings.Contains(string(data), "Jc = 3") || !strings.Contains(string(data), "H1 = 50") {
 		t.Fatalf("custom params not written:\n%s", data)
+	}
+}
+
+func TestCreateServer_AWG3GeneratesHeaderProtectionKey(t *testing.T) {
+	_, r, awgDir := newTestAWGHandler(t)
+	origKey, origLook := awgGenKeyFn, ndmcLookPathFn
+	t.Cleanup(func() { awgGenKeyFn, ndmcLookPathFn = origKey, origLook })
+	awgGenKeyFn = func() (string, string, error) { return "PRIV", "PUB", nil }
+	ndmcLookPathFn = func(string) (string, error) { return "", os.ErrNotExist }
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/awg/server/create", strings.NewReader(`{"name":"opkgtun1","subnet":"10.8.1.0/24","port":4443,"obfuscation":"awg3"}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(awgDir, "opkgtun1.conf"))
+	if err != nil {
+		t.Fatalf("config not written: %v", err)
+	}
+	for _, want := range []string{"S3 = 12", "S4 = 12", "ContentPaddingAddition = 0-64", "RandomTrailers = on", "DisableCookies = off"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("config missing %q:\n%s", want, data)
+		}
+	}
+	key := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "HeaderProtectionKey = "); ok {
+			key = strings.TrimSpace(v)
+		}
+	}
+	if key == "" {
+		t.Fatalf("HeaderProtectionKey missing:\n%s", data)
+	}
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(raw) != 32 {
+		t.Fatalf("HeaderProtectionKey is not 32-byte base64: %q (err %v)", key, err)
+	}
+	if got, err := detectObfuscationPreset(filepath.Join(awgDir, "opkgtun1.conf")); err != nil || got != "awg3" {
+		t.Fatalf("detect = %q (err %v), want awg3", got, err)
+	}
+}
+
+func TestCreateServer_CustomHPKeyRejectsShortPadding(t *testing.T) {
+	_, r, _ := newTestAWGHandler(t)
+	origKey := awgGenKeyFn
+	t.Cleanup(func() { awgGenKeyFn = origKey })
+	awgGenKeyFn = func() (string, string, error) { return "PRIV", "PUB", nil }
+	hpKey, err := generateAWGHeaderProtectionKey()
+	if err != nil {
+		t.Fatalf("key gen: %v", err)
+	}
+	body := fmt.Sprintf(`{"name":"opkgtun2","subnet":"10.8.2.0/24","port":4444,"obfuscation":"custom","params":{"HeaderProtectionKey":%q,"S1":"30","S2":"20","S3":"4","S4":"12"}}`, hpKey)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/awg/server/create", strings.NewReader(body)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for S3<12 with HP key, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

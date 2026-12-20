@@ -98,7 +98,6 @@ func getAWGObfuscationPresets() []AWGObfuscationPreset {
 				"Jc": "8", "Jmin": "50", "Jmax": "100",
 				"S1": "30", "S2": "20", "S3": "12", "S4": "12",
 				"H1": "1", "H2": "2", "H3": "3", "H4": "4",
-				"I1":                     "0",
 				"ContentPaddingAddition": "0-64",
 				"RandomTrailers":         "on",
 				"DisableCookies":         "off",
@@ -377,12 +376,29 @@ func awgPresetMatches(current map[string]string, preset AWGObfuscationPreset) bo
 	return awgParamsEqual(withoutKey, preset.Params)
 }
 
+// isLegacyAWGParam: I1/I2/I3 are fingerprint keys, not part of the transport
+// stack. Fresh configs omit them (issue #3: local awg builds reject I keys)
+// while presets carry I1=0 for legacy builds, so presence/absence must not
+// change preset identity; differing non-empty values still mean a different
+// config.
+func isLegacyAWGParam(key string) bool {
+	return key == "I1" || key == "I2" || key == "I3"
+}
+
 func awgParamsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
 	for k, v := range a {
+		if isLegacyAWGParam(k) {
+			continue
+		}
 		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	for k := range b {
+		if isLegacyAWGParam(k) {
+			continue
+		}
+		if _, ok := a[k]; !ok {
 			return false
 		}
 	}

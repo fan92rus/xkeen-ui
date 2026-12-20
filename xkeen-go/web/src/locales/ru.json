@@ -132,6 +132,7 @@
     "server_create_subnet": "Подсеть туннеля",
     "server_create_port": "Порт (UDP)",
     "server_create_obfuscation": "Профиль обфускации",
+    "server_create_awg3_hint": "AWG 3.1: сервер сгенерирует ключ заголовков (header protection) и включит padding и случайные трейлеры. Клиенты должны поддерживать AWG 3.x — старые (2.0) не подключатся.",
     "server_create_desc": "Конфиг сервера будет записан, NDMS-интерфейс (OpkgTunN) будет создан автоматически. Если ndmc недоступен — команды будут показаны для ручного ввода.",
     "server_create_creating": "Создание…",
     "server_create_done": "Сервер {name} создан",
