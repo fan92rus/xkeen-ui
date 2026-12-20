@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -321,11 +322,115 @@ func TestObfuscationPresets_HaveAllParams(t *testing.T) {
 
 func TestObfuscationPresets_S4AlwaysZero(t *testing.T) {
 	for _, preset := range getAWGObfuscationPresets() {
-		if preset.Random || preset.ID == "plain" {
-			continue
+		if preset.Random || preset.ID == "plain" || preset.GenerateHPKey {
+			continue // 3.x presets need S4 >= 12 for header protection
 		}
 		if preset.Params["S4"] != "0" {
 			t.Errorf("preset %q has S4 != 0 (S4 adds per-packet overhead)", preset.ID)
+		}
+	}
+}
+
+func TestObfuscationPresets_AWG3(t *testing.T) {
+	var awg3 AWGObfuscationPreset
+	found := false
+	for _, p := range getAWGObfuscationPresets() {
+		if p.ID == "awg3" {
+			awg3 = p
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("awg3 preset not found")
+	}
+	if !awg3.GenerateHPKey {
+		t.Error("awg3 must generate HeaderProtectionKey on apply")
+	}
+	// Bool params must use on/off — amneziawg-tools v3.1 rejects true/false.
+	for _, key := range []string{"RandomTrailers", "DisableCookies"} {
+		if v := awg3.Params[key]; v != "on" && v != "off" {
+			t.Errorf("awg3 %s must be on/off, got %q", key, v)
+		}
+	}
+	// Header protection requires S1-S4 >= 12 (daemon rule).
+	for _, key := range []string{"S1", "S2", "S3", "S4"} {
+		n, err := strconv.Atoi(awg3.Params[key])
+		if err != nil || n < 12 {
+			t.Errorf("awg3 %s must be >= 12 with header protection, got %q", key, awg3.Params[key])
+		}
+	}
+	// Range param must be lo or lo-hi (u16_range_from_string format).
+	if v := awg3.Params["ContentPaddingAddition"]; !validU16Range(v) {
+		t.Errorf("awg3 ContentPaddingAddition must be a lo or lo-hi range, got %q", v)
+	}
+}
+
+func validU16Range(v string) bool {
+	for _, p := range strings.SplitN(v, "-", 2) {
+		if _, err := strconv.Atoi(p); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func TestGenerateAWGHeaderProtectionKey(t *testing.T) {
+	k1, err := generateAWGHeaderProtectionKey()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(k1)
+	if err != nil {
+		t.Fatalf("key is not valid base64: %v", err)
+	}
+	if len(raw) != 32 {
+		t.Errorf("expected 32-byte key, got %d bytes", len(raw))
+	}
+	k2, err := generateAWGHeaderProtectionKey()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if k1 == k2 {
+		t.Error("two generated keys must differ")
+	}
+}
+
+func TestValidateAWG3Params(t *testing.T) {
+	// No header protection → any S values pass.
+	if err := validateAWG3Params(map[string]string{"S1": "0", "S4": "0"}); err != nil {
+		t.Errorf("plain 2.0 params must validate, got %v", err)
+	}
+	// Header protection + S below 12 → reject.
+	if err := validateAWG3Params(map[string]string{
+		"HeaderProtectionKey": "abc", "S1": "30", "S2": "20", "S3": "0", "S4": "0",
+	}); err == nil {
+		t.Error("S3=0 with header protection must be rejected")
+	}
+	// Header protection + all S >= 12 → pass.
+	if err := validateAWG3Params(map[string]string{
+		"HeaderProtectionKey": "abc", "S1": "30", "S2": "20", "S3": "12", "S4": "12",
+	}); err != nil {
+		t.Errorf("S>=12 with header protection must validate, got %v", err)
+	}
+	// Missing S entirely → reject (daemon default 0 would fail anyway).
+	if err := validateAWG3Params(map[string]string{"HeaderProtectionKey": "abc"}); err == nil {
+		t.Error("missing S params with header protection must be rejected")
+	}
+}
+
+func TestNormalizeAWGBoolParam(t *testing.T) {
+	cases := []struct{ key, in, want string }{
+		{"RandomTrailers", "true", "on"},
+		{"RandomTrailers", "1", "on"},
+		{"DisableCookies", "false", "off"},
+		{"DisableCookies", "0", "off"},
+		{"RandomTrailers", "on", "on"},
+		{"DisableCookies", "off", "off"},
+		{"Jc", "true", "true"}, // non-bool param untouched
+	}
+	for _, tc := range cases {
+		if got := normalizeAWGBoolParam(tc.key, tc.in); got != tc.want {
+			t.Errorf("normalizeAWGBoolParam(%q, %q) = %q, want %q", tc.key, tc.in, got, tc.want)
 		}
 	}
 }
@@ -1009,6 +1114,21 @@ func TestDetectObfuscationPreset(t *testing.T) {
 			conf: "[Interface]\nPrivateKey = k\nJc = 1\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\n",
 			want: "custom",
 		},
+		{
+			name: "awg3 preset (generated key present)",
+			conf: "[Interface]\nPrivateKey = k\nJc = 8\nJmin = 50\nJmax = 100\nS1 = 30\nS2 = 20\nS3 = 12\nS4 = 12\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\nI1 = 0\nHeaderProtectionKey = TESTKEY123=\nContentPaddingAddition = 0-64\nRandomTrailers = on\nDisableCookies = off\n",
+			want: "awg3",
+		},
+		{
+			name: "awg3 params without header key → custom",
+			conf: "[Interface]\nPrivateKey = k\nJc = 8\nJmin = 50\nJmax = 100\nS1 = 30\nS2 = 20\nS3 = 12\nS4 = 12\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\nI1 = 0\nContentPaddingAddition = 0-64\nRandomTrailers = on\nDisableCookies = off\n",
+			want: "custom",
+		},
+		{
+			name: "awg3 bool spelling normalized (true → on)",
+			conf: "[Interface]\nPrivateKey = k\nJc = 8\nJmin = 50\nJmax = 100\nS1 = 30\nS2 = 20\nS3 = 12\nS4 = 12\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\nI1 = 0\nHeaderProtectionKey = TESTKEY123=\nContentPaddingAddition = 0-64\nRandomTrailers = true\nDisableCookies = false\n",
+			want: "awg3",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1556,6 +1676,51 @@ func TestAWGGetObfuscation_InvalidName(t *testing.T) {
 }
 
 // ---------- ApplyObfuscation ----------
+
+func TestAWGApplyObfuscation_AWG3(t *testing.T) {
+	_, router, awgDir := newTestAWGHandler(t)
+
+	conf := "[Interface]\nPrivateKey = skey\nListenPort = 443\n\n[Peer]\nPublicKey = p\nAllowedIPs = 10.8.0.2/32\n"
+	if err := os.WriteFile(filepath.Join(awgDir, "server.conf"), []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := testApplyObfuscationBody(t, router, "server", "awg3")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Success bool              `json:"success"`
+		Preset  string            `json:"preset"`
+		Params  map[string]string `json:"params"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode: %v", err)
+	}
+	if !resp.Success || resp.Preset != "awg3" {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	if resp.Params["HeaderProtectionKey"] == "" {
+		t.Error("response must carry the generated HeaderProtectionKey")
+	}
+
+	// Config file must carry the full 3.x set, bools as on/off.
+	path := filepath.Join(awgDir, "server.conf")
+	assertParam(t, path, "HeaderProtectionKey", resp.Params["HeaderProtectionKey"])
+	assertParam(t, path, "RandomTrailers", "on")
+	assertParam(t, path, "DisableCookies", "off")
+	assertParam(t, path, "ContentPaddingAddition", "0-64")
+	assertParam(t, path, "S4", "12")
+
+	// Detection must now report awg3 (the stored key differs from any preset — it's generated).
+	got, err := detectObfuscationPreset(path)
+	if err != nil {
+		t.Fatalf("detect failed: %v", err)
+	}
+	if got != "awg3" {
+		t.Errorf("expected detection 'awg3', got %q", got)
+	}
+}
 
 // testApplyObfuscationBody is a helper to send an ApplyObfuscation request and check success.
 func testApplyObfuscationBody(t *testing.T, router *mux.Router, name, preset string) *httptest.ResponseRecorder {

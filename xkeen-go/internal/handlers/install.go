@@ -70,18 +70,28 @@ func (h *InstallHandler) Status(w http.ResponseWriter, _ *http.Request) {
 	// Check if awg binary exists
 	if _, err := os.Stat("/opt/bin/awg"); err == nil {
 		resp.Installed = true
-		// Try to get versions from opkg
-		data, err := exec.Command("opkg", "list-installed").Output()
-		if err == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				line = strings.TrimSpace(line)
-				parts := strings.Fields(line)
-				if len(parts) >= 3 {
-					switch parts[0] {
-					case "amneziawg-go":
-						resp.GoVersion = parts[2]
-					case "amneziawg-tools":
-						resp.ToolsVersion = parts[2]
+		// Prefer the ACTUAL binary versions: binaries may have been replaced
+		// outside opkg (e.g. manual AWG 3.x upgrade), leaving opkg stale.
+		resp.GoVersion = binaryVersionOf("/opt/bin/amneziawg-go")
+		resp.ToolsVersion = binaryVersionOf("/opt/bin/awg")
+		// Fall back to opkg metadata for anything the binaries don't report.
+		if resp.GoVersion == "" || resp.ToolsVersion == "" {
+			data, err := exec.Command("opkg", "list-installed").Output()
+			if err == nil {
+				for _, line := range strings.Split(string(data), "\n") {
+					line = strings.TrimSpace(line)
+					parts := strings.Fields(line)
+					if len(parts) >= 3 {
+						switch parts[0] {
+						case "amneziawg-go":
+							if resp.GoVersion == "" {
+								resp.GoVersion = parts[2]
+							}
+						case "amneziawg-tools":
+							if resp.ToolsVersion == "" {
+								resp.ToolsVersion = parts[2]
+							}
+						}
 					}
 				}
 			}
@@ -105,6 +115,22 @@ func (h *InstallHandler) Status(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, resp)
+}
+
+// binaryVersionOf extracts the version token from a binary's --version output
+// (second field of the first line, e.g. "amneziawg-tools v3.1.20260812 - ...").
+// Returns "" when the binary is missing, errors, or doesn't report a version.
+func binaryVersionOf(path string) string {
+	out, err := exec.Command(path, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	fields := strings.Fields(line)
+	if len(fields) >= 2 {
+		return fields[1]
+	}
+	return ""
 }
 
 // AWGInstallProgress is sent as SSE events during installation.
