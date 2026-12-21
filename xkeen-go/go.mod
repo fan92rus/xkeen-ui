@@ -2,7 +2,7 @@ module github.com/fan92rus/xkeen-ui
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/creack/pty v1.1.21
